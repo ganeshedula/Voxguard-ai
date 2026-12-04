@@ -1,0 +1,112 @@
+services:
+  api:
+    build: .
+    environment:
+      VOXGUARD_ENVIRONMENT: development
+      VOXGUARD_LOG_LEVEL: INFO
+      VOXGUARD_DATABASE_URL: postgresql+asyncpg://voxguard:voxguard@postgres:5432/voxguard
+      VOXGUARD_REDIS_URL: redis://redis:6379/0
+      VOXGUARD_CORS_ORIGINS: '["http://localhost:5173","http://localhost:3000"]'
+      VOXGUARD_AUTH_ENABLED: ${VOXGUARD_AUTH_ENABLED:-true}
+      VOXGUARD_JWT_SECRET: ${VOXGUARD_JWT_SECRET:-voxguard-dev-jwt-secret-change-in-production}
+      VOXGUARD_LLM_ENABLED: ${VOXGUARD_LLM_ENABLED:-true}
+      VOXGUARD_LLM_PROVIDER: ${VOXGUARD_LLM_PROVIDER:-auto}
+      VOXGUARD_LLM_API_KEY: ${VOXGUARD_LLM_API_KEY:-}
+      VOXGUARD_LLM_BASE_URL: ${VOXGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
+      VOXGUARD_LLM_MODEL: ${VOXGUARD_LLM_MODEL:-gpt-4o-mini}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/ready')"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  worker:
+    build: .
+    command: ["sh", "-c", ".venv/bin/alembic upgrade head && .venv/bin/python -m voxguard_ai.workers.runner"]
+    environment:
+      VOXGUARD_ENVIRONMENT: development
+      VOXGUARD_LOG_LEVEL: INFO
+      VOXGUARD_DATABASE_URL: postgresql+asyncpg://voxguard:voxguard@postgres:5432/voxguard
+      VOXGUARD_REDIS_URL: redis://redis:6379/0
+      VOXGUARD_WORKER_MAX_RETRIES: 3
+      VOXGUARD_WORKER_RETRY_BASE_SECONDS: 1
+      VOXGUARD_WORKER_POLL_SECONDS: 1
+      VOXGUARD_LLM_ENABLED: ${VOXGUARD_LLM_ENABLED:-true}
+      VOXGUARD_LLM_PROVIDER: ${VOXGUARD_LLM_PROVIDER:-auto}
+      VOXGUARD_LLM_API_KEY: ${VOXGUARD_LLM_API_KEY:-}
+      VOXGUARD_LLM_BASE_URL: ${VOXGUARD_LLM_BASE_URL:-https://api.openai.com/v1}
+      VOXGUARD_LLM_MODEL: ${VOXGUARD_LLM_MODEL:-gpt-4o-mini}
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  outbox-sweeper:
+    build: .
+    command: [".venv/bin/python", "-m", "voxguard_ai.workers.outbox_runner"]
+    environment:
+      VOXGUARD_ENVIRONMENT: development
+      VOXGUARD_LOG_LEVEL: INFO
+      VOXGUARD_DATABASE_URL: postgresql+asyncpg://voxguard:voxguard@postgres:5432/voxguard
+      VOXGUARD_REDIS_URL: redis://redis:6379/0
+      VOXGUARD_OUTBOX_POLL_SECONDS: ${VOXGUARD_OUTBOX_POLL_SECONDS:-2.0}
+      VOXGUARD_OUTBOX_BATCH_SIZE: ${VOXGUARD_OUTBOX_BATCH_SIZE:-50}
+      VOXGUARD_OUTBOX_MIN_AGE_SECONDS: ${VOXGUARD_OUTBOX_MIN_AGE_SECONDS:-2.0}
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: voxguard
+      POSTGRES_USER: voxguard
+      POSTGRES_PASSWORD: voxguard
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voxguard -d voxguard"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  redis-data:

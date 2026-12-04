@@ -1,0 +1,1 @@
+"""VoxGuard automated tests."""
